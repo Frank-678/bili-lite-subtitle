@@ -7,6 +7,7 @@ import "../src/space-batch-core.js";
 const Core = globalThis.BiliSpaceBatchCore;
 const read = file => readFileSync(new URL("../" + file, import.meta.url), "utf8");
 const BVID = "BV1234567890";
+const OTHER_BVID = "BVabcdefghij";
 const VIDEO_URL = "https://www.bilibili.com/video/" + BVID + "?p=3";
 const SPACE_URL = "https://space.bilibili.com/123/lists/456";
 const pages = [
@@ -29,13 +30,14 @@ function item(cid, title, attrTitle) {
 function control(values = {}) {
   const handlers = {};
   return {
+    dataset: {},
     ...values,
     addEventListener(type, fn) { handlers[type] = fn; },
     fire(type = "click") { return handlers[type]?.({ stopPropagation() {} }); },
   };
 }
 
-function batchRoot(items, { pod = true, ssr = false } = {}) {
+function batchRoot(items, { pod = true, collection = false, ssr = false } = {}) {
   let trigger = null, panel = null;
   const toolbar = { appendChild(node) {
     trigger = node;
@@ -49,24 +51,27 @@ function batchRoot(items, { pod = true, ssr = false } = {}) {
       node.remove = () => { panel = null; };
     },
   };
-  const selector = pod ? Core.VIDEO_POD_ITEM_SELECTOR : Core.VIDEO_CARD_SELECTOR;
   return {
-    items, ssr,
+    items, ssr, collection,
+    get selector() {
+      return !pod ? Core.VIDEO_CARD_SELECTOR : this.collection ? Core.VIDEO_POD_COLLECTION_ITEM_SELECTOR : Core.VIDEO_POD_ITEM_SELECTOR;
+    },
     get trigger() { return trigger; },
     get panel() { return panel; },
-    querySelectorAll(query) { return query === selector ? this.items : []; },
+    querySelectorAll(query) { return query === this.selector ? this.items : []; },
     querySelector(query) {
       if (query === ".blsb-trigger") return trigger;
       if (query === ".blsb-panel") return panel;
       if (query === (pod ? ".video-pod__header" : ".list-header")) return header;
-      if (query === selector) return this.items[0] || null;
+      if (this.collection && query === ".video-pod__header .header-top .left a[href]") return { textContent: "CMake Collection" };
+      if (query === this.selector) return this.items[0] || null;
       return null;
     },
     closest(query) { return query === "[data-server-rendered]" && this.ssr ? this : null; },
   };
 }
 
-function background() {
+function background(views = { [BVID]: pages }) {
   const downloads = [];
   let listener;
   const context = {
@@ -79,10 +84,12 @@ function background() {
       const url = new URL(input);
       let payload;
       if (url.pathname === "/x/web-interface/view") {
-        payload = { code: 0, data: { aid: 42, title: "Course", pages } };
+        const bvid = url.searchParams.get("bvid");
+        assert.ok(views[bvid], "Unexpected video: " + bvid);
+        payload = { code: 0, data: { aid: 42, title: "Course", pages: views[bvid] } };
       } else if (url.pathname === "/x/player/wbi/v2") {
         const cid = Number(url.searchParams.get("cid"));
-        const languages = cid === 101 ? ["en", "zh-CN"] : cid === 103 ? ["en"] : [];
+        const languages = cid === 101 ? ["en", "zh-CN"] : [103, 201].includes(cid) ? ["en"] : [];
         payload = { code: 0, data: { subtitle: { subtitles: languages.map(lan => ({
           lan, subtitle_url: "https://example.test/subtitle/" + cid + "/" + lan,
         })) } } };
@@ -153,6 +160,16 @@ test("collects multi-P items by CID, not BV, in list order", () => {
   assert.deepEqual(Core.collectVideoParts(root, "https://www.bilibili.com/read/cv1"), []);
 });
 
+test("collects playlist BV keys directly, retaining order and rejecting numeric or malformed keys", () => {
+  const root = batchRoot([item(OTHER_BVID, " Second video "), item(BVID, "", "First video"),
+    item(OTHER_BVID, "duplicate"), item(101, "numeric CID"), item("BV-invalid", "bad")], { collection: true });
+  assert.equal(Core.VIDEO_POD_COLLECTION_ITEM_SELECTOR, '.video-pod__list .video-pod__item[data-key^="BV"]');
+  assert.deepEqual(Core.collectPodCollection(root), [
+    { bvid: OTHER_BVID, title: "Second video", url: "https://www.bilibili.com/video/" + OTHER_BVID },
+    { bvid: BVID, title: "First video", url: "https://www.bilibili.com/video/" + BVID },
+  ]);
+});
+
 test("only hydrated multi-P pods mount, without duplicate controls", () => {
   const root = batchRoot([item(101, "Introduction")], { ssr: true });
   const empty = batchRoot([]);
@@ -173,6 +190,57 @@ test("only hydrated multi-P pods mount, without duplicate controls", () => {
   f.mount();
   assert.notEqual(root.panel, oldPanel);
   assert.ok(root.trigger);
+});
+
+test("a reused video-pod root switches between the multi-P and collection controls", () => {
+  const root = batchRoot([item(101, "Introduction")]);
+  const f = ui([root]);
+  f.mount();
+  const previous = root.trigger;
+  root.collection = true;
+  root.items = [item(BVID, "First video"), item(OTHER_BVID, "Second video")];
+  f.mount();
+  assert.notEqual(root.trigger, previous);
+  assert.match(root.panel.innerHTML, /当前合集/);
+  assert.match(root.panel.innerHTML, /data-role="multipart"/);
+  root.trigger.fire();
+  assert.match(root.panel.controls.status.textContent, /2 个不同的视频/);
+  const collectionTrigger = root.trigger;
+  f.mount();
+  assert.equal(root.trigger, collectionTrigger);
+  root.collection = false;
+  root.items = [item(103, "Containers")];
+  f.mount();
+  assert.notEqual(root.trigger, collectionTrigger);
+  assert.doesNotMatch(root.panel.innerHTML, /data-role="multipart"/);
+});
+
+test("a collection pod downloads distinct BVs, expands their parts and uses the collection title", async () => {
+  const root = batchRoot([item(OTHER_BVID, "Second video"), item(BVID, "First video"),
+    item(OTHER_BVID, "duplicate")], { collection: true });
+  const f = ui([root], VIDEO_URL, background({
+    [BVID]: pages,
+    [OTHER_BVID]: [{ cid: 201, page: 1, part: "Single part" }],
+  }));
+  f.mount();
+  const c = root.panel.controls;
+  c.mode.value = "merge";
+  c.mode.fire("change");
+  await c.start.fire();
+  assert.deepEqual(f.requests.filter(r => r.type === "GET_VIDEO_SUBTITLES").map(r => [r.bvid, r.page]),
+    [[OTHER_BVID, 1], [BVID, 1], [BVID, 2], [BVID, 3]]);
+  assert.equal(f.worker.downloads[0].filename, "CMake Collection_合集字幕.txt");
+  const merged = decodeURIComponent(f.worker.downloads[0].url.split(",")[1]);
+  assert.ok(merged.indexOf("Second video") < merged.indexOf("First video"));
+  assert.ok(merged.includes("https://www.bilibili.com/video/" + OTHER_BVID));
+  assert.ok(merged.includes("https://www.bilibili.com/video/" + BVID + "?p=3"));
+  assert.match(c.status.textContent, /2\/2 个视频，成功 3 条字幕/);
+
+  f.requests.length = 0;
+  c.multipart.checked = false;
+  await c.start.fire();
+  assert.deepEqual(f.requests.filter(r => r.type === "GET_VIDEO_SUBTITLES").map(r => [r.bvid, r.page]),
+    [[OTHER_BVID, 1], [BVID, 1]]);
 });
 
 test("downloads all selected tracks once per CID, preserves part order and skips missing/stale parts", async () => {

@@ -3,6 +3,7 @@
 
   const VIDEO_CARD_SELECTOR = ".list-content .list-video-item a.bili-cover-card[href]";
   const VIDEO_POD_ITEM_SELECTOR = ".video-pod__list.multip .video-pod__item[data-key]";
+  const VIDEO_POD_COLLECTION_ITEM_SELECTOR = '.video-pod__list .video-pod__item[data-key^="BV"]';
   const MAX_VIDEOS = 250;
 
   function extractBvid(href) {
@@ -34,6 +35,26 @@
     return result;
   }
 
+  function podItemTitle(item, fallback) {
+    return item.querySelector(".title-txt")?.textContent?.trim()
+      || item.querySelector(".title[title]")?.getAttribute("title")?.trim()
+      || fallback;
+  }
+
+  function collectPodCollection(root) {
+    if (!root || typeof root.querySelectorAll !== "function") return [];
+    const seen = new Set();
+    const result = [];
+    for (const item of root.querySelectorAll(VIDEO_POD_COLLECTION_ITEM_SELECTOR)) {
+      const bvid = item.getAttribute("data-key") || "";
+      if (!/^BV[0-9A-Za-z]{10}$/.test(bvid) || seen.has(bvid)) continue;
+      seen.add(bvid);
+      result.push({ bvid, title: podItemTitle(item, bvid), url: "https://www.bilibili.com/video/" + bvid });
+      if (result.length >= MAX_VIDEOS) break;
+    }
+    return result;
+  }
+
   function collectVideoParts(root, href) {
     const bvid = extractBvid(href);
     if (!bvid || !root || typeof root.querySelectorAll !== "function") return [];
@@ -43,9 +64,7 @@
       const cid = Number(item.getAttribute("data-key"));
       if (!Number.isSafeInteger(cid) || cid <= 0 || seen.has(cid)) continue;
       seen.add(cid);
-      const title = item.querySelector(".title-txt")?.textContent?.trim()
-        || item.querySelector(".title[title]")?.getAttribute("title")?.trim()
-        || "CID " + cid;
+      const title = podItemTitle(item, "CID " + cid);
       result.push({ bvid, cid, title, url: "https://www.bilibili.com/video/" + bvid });
     }
     return result;
@@ -109,7 +128,8 @@
   }
 
   global.BiliSpaceBatchCore = {
-    VIDEO_CARD_SELECTOR, VIDEO_POD_ITEM_SELECTOR, MAX_VIDEOS, extractBvid, collectVideos, collectVideoParts,
+    VIDEO_CARD_SELECTOR, VIDEO_POD_ITEM_SELECTOR, VIDEO_POD_COLLECTION_ITEM_SELECTOR, MAX_VIDEOS,
+    extractBvid, collectVideos, collectVideoParts, collectPodCollection,
     selectTracks, listPageNumbers, safeName, subtitleFilename, mergedFilename, mergeText,
   };
 })(globalThis);
