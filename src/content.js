@@ -2463,7 +2463,10 @@
     }
     mountPanelIfReady();
     watchPanelPlacement();
-    if (isBilibiliVideoShellReady()) refreshVideoContext();
+    if (isBilibiliVideoShellReady()) {
+      refreshVideoContext();
+      globalThis.BiliSpaceBatch?.mountVideoPods();
+    }
   }
 
   ready(async () => {

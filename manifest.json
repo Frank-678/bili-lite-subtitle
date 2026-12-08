@@ -44,10 +44,13 @@
         "src/translation-core.js",
         "src/translation-cache.js",
         "src/bilibili-page-shell.js",
+        "src/space-batch-core.js",
+        "src/space-batch.js",
         "src/content.js"
       ],
       "css": [
-        "src/panel.css"
+        "src/panel.css",
+        "src/space-batch.css"
       ],
       "run_at": "document_end"
     },

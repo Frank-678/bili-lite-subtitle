@@ -98,6 +98,16 @@ test('async header readiness triggers mounting; an empty header does not', () =>
   f.mainHeader.children = [{}]; f.mainHeader.textContent = '首页 投稿';
   f.context.placementObserver.callback(); assert.equal(f.stats.inserts, 1);
 });
+test('video-pod batch mounting uses the hydrated video shell', () => {
+  const f = fixture({ ssr: true });
+  let mounts = 0;
+  f.context.BiliSpaceBatch = { mountVideoPods() { mounts++; } };
+  f.context.startOrRefresh();
+  assert.equal(mounts, 0);
+  f.app.ssr = false;
+  f.context.startOrRefresh();
+  assert.equal(mounts, 1);
+});
 test('host replacement uses current parent and preserves panel node', () => {
   const f = fixture(); f.context.startOrRefresh();
   const original = f.context.refs.root; original.isConnected = false;
