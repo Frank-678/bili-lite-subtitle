@@ -64,6 +64,8 @@ Open a **series/collection detail page** in a creator's Bilibili space and click
 
 The feature processes **only cards already loaded in the current series page**, up to 250 unique videos. It does not crawl the creator's uploads or automatically paginate. Bilibili login, anti-abuse checks and browser multiple-download permissions may affect results.
 
+On a regular multi-part video page, click **批量获取字幕** in the video selection header to download subtitles for all parts in the current list without switching playback.
+
 ## Permissions And Privacy
 
 The extension only requests the permissions needed for subtitle features:

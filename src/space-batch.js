@@ -51,16 +51,23 @@
     }
   }
 
-  function titleOf(root) {
+  function titleOf(root, isPod) {
+    if (isPod) return document.querySelector("h1.video-title")?.textContent?.trim() || "B站选集";
     return root.querySelector(".list-header .title .name")?.textContent?.trim()
       || "B站合集";
   }
 
-  function attach(root) {
-    if (root.querySelector(".blsb-trigger")) return;
-    const header = root.querySelector(".list-header");
-    const toolbar = header?.querySelector(".actions .left") || header;
+  function attach(root, isPod = false) {
+    const oldTrigger = root.querySelector(".blsb-trigger");
+    const oldPanel = root.querySelector(".blsb-panel");
+    if (oldTrigger && oldPanel) return;
+    const header = root.querySelector(isPod ? ".video-pod__header" : ".list-header");
+    const toolbar = header?.querySelector(isPod ? ".header-top .right" : ".actions .left") || header;
     if (!toolbar) return;
+    oldTrigger?.remove();
+    oldPanel?.remove();
+    const collect = () => isPod ? Core.collectVideoParts(root, window.location.href) : Core.collectVideos(root);
+    const unit = isPod ? " 个分 P" : " 个视频";
 
     const trigger = document.createElement("button");
     trigger.type = "button";
@@ -72,7 +79,7 @@
     panel.className = "blsb-panel";
     panel.hidden = true;
     panel.innerHTML = [
-      '<div class="blsb-heading">当前合集的字幕批量下载</div>',
+      '<div class="blsb-heading">' + (isPod ? '当前选集的字幕批量下载' : '当前合集的字幕批量下载') + '</div>',
       '<div class="blsb-controls">',
         '<label>保存方式 <select data-role="mode">',
           '<option value="separate">逐个文件</option>',
@@ -86,7 +93,7 @@
           '<option value="auto">优先中文，否则首条</option>',
           '<option value="all">所有可用语言</option>',
         '</select></label>',
-        '<label class="blsb-check"><input data-role="multipart" type="checkbox" checked> 包含多 P 视频的全部分 P</label>',
+        isPod ? '' : '<label class="blsb-check"><input data-role="multipart" type="checkbox" checked> 包含多 P 视频的全部分 P</label>',
       '</div>',
       '<div class="blsb-actions">',
         '<button type="button" data-role="start">开始下载</button>',
@@ -94,7 +101,7 @@
       '</div>',
       '<div class="blsb-status" data-role="status" role="status" aria-live="polite"></div>',
       '<pre class="blsb-errors" data-role="errors" hidden></pre>',
-      '<p class="blsb-hint">仅处理当前页面已加载的视频卡片；没有字幕的视频会跳过。下载由扩展完成，不需要打开每个视频。</p>',
+      '<p class="blsb-hint">' + (isPod ? '处理当前选集内的分 P；没有字幕的分 P 会跳过。不需要切换正在播放的视频。' : '仅处理当前页面已加载的视频卡片；没有字幕的视频会跳过。下载由扩展完成，不需要打开每个视频。') + '</p>',
     ].join("");
     header.insertAdjacentElement("afterend", panel);
 
@@ -103,18 +110,21 @@
     const format = ref("format");
     const language = ref("language");
     const multipart = ref("multipart");
+    const inputs = [mode, format, language, multipart].filter(Boolean);
     const start = ref("start");
     const cancel = ref("cancel");
     const status = ref("status");
     const errors = ref("errors");
     let job = null;
 
-    trigger.addEventListener("click", () => {
+    trigger.addEventListener("click", event => {
+      if (isPod) event.stopPropagation();
       panel.hidden = !panel.hidden;
       if (!panel.hidden && !job) {
-        status.textContent = "已检测到 " + Core.collectVideos(root).length + " 个不同的视频。";
+        status.textContent = "已检测到 " + collect().length + (isPod ? unit : " 个不同的视频") + "。";
       }
     });
+    if (isPod) panel.addEventListener("click", event => event.stopPropagation());
     mode.addEventListener("change", () => {
       format.disabled = mode.value === "merge";
       if (mode.value === "merge") format.value = "txt";
@@ -129,9 +139,9 @@
 
     start.addEventListener("click", async () => {
       if (job) return;
-      const videos = Core.collectVideos(root);
+      const videos = collect();
       if (!videos.length) {
-        status.textContent = "当前列表未找到可下载的视频，请确认卡片已加载。";
+        status.textContent = isPod ? "当前选集未找到可下载的分 P，请确认列表已加载。" : "当前列表未找到可下载的视频，请确认卡片已加载。";
         return;
       }
       job = { cancelled: false };
@@ -139,8 +149,8 @@
       const batchMode = mode.value;
       const outputFormat = batchMode === "merge" ? "txt" : format.value;
       const trackPreference = language.value;
-      const allPages = multipart.checked;
-      const collectionName = titleOf(root);
+      const allPages = multipart?.checked ?? true;
+      const collectionName = titleOf(root, isPod);
       const entries = [];
       const failures = [];
       let successful = 0;
@@ -149,7 +159,7 @@
 
       start.disabled = true;
       cancel.disabled = false;
-      for (const input of [mode, format, language, multipart]) input.disabled = true;
+      for (const input of inputs) input.disabled = true;
       errors.hidden = true;
       errors.textContent = "";
 
@@ -163,9 +173,13 @@
           renderProgress(video.title);
           let first;
           try {
-            first = await request("GET_VIDEO_SUBTITLES", {
-              bvid: video.bvid, page: 1
-            }, activeJob);
+            first = await request("GET_VIDEO_SUBTITLES", video.cid
+              ? { bvid: video.bvid, cid: video.cid }
+              : { bvid: video.bvid, page: 1 }, activeJob);
+            if (video.cid && (first.video?.cid !== video.cid
+                || !first.video?.pages?.some(part => part.cid === video.cid && part.page === first.video.page && part.page > 0))) {
+              throw new Error("无法匹配分 P 的 CID");
+            }
           } catch (error) {
             if (activeJob.cancelled) break;
             failures.push(video.title + "：视频信息获取失败（" + error.message + "）");
@@ -173,7 +187,7 @@
             continue;
           }
 
-          const pages = Core.listPageNumbers(first.video, allPages);
+          const pages = video.cid ? [first.video.page] : Core.listPageNumbers(first.video, allPages);
           for (const page of pages) {
             if (activeJob.cancelled) break;
             try {
@@ -228,10 +242,10 @@
 
         if (activeJob.cancelled) {
           status.textContent = "已取消。处理 " + processed + "/" + videos.length
-            + " 个视频，已获取 " + successful + " 条字幕。";
+            + unit + "，已获取 " + successful + " 条字幕。";
         } else {
           status.textContent = "完成：处理 " + processed + "/" + videos.length
-            + " 个视频，成功 " + successful + " 条字幕，跳过或失败 "
+            + unit + "，成功 " + successful + " 条字幕，跳过或失败 "
             + failures.length + " 项。"
             + (batchMode === "merge" && downloadId !== null ? " 已保存合并 TXT。" : "");
         }
@@ -246,9 +260,7 @@
         job = null;
         start.disabled = false;
         cancel.disabled = true;
-        mode.disabled = false;
-        language.disabled = false;
-        multipart.disabled = false;
+        for (const input of inputs) input.disabled = false;
         format.disabled = mode.value === "merge";
       }
     });
@@ -256,7 +268,22 @@
 
   function mount() {
     mountScheduled = false;
-    document.querySelectorAll(".space-list-details").forEach(attach);
+    document.querySelectorAll(".space-list-details").forEach(root => attach(root));
+  }
+
+  function mountVideoPods() {
+    if (!Core.extractBvid(window.location.href)) return;
+    for (const root of document.querySelectorAll(".video-pod")) {
+      if (root.closest("[data-server-rendered]") || !root.querySelector(Core.VIDEO_POD_ITEM_SELECTOR)) continue;
+      attach(root, true);
+    }
+  }
+
+  // Video pages already have a hydration-safe placement watcher in content.js.
+  // Reuse it instead of observing all player and subtitle DOM mutations again.
+  if (window.location.hostname === "www.bilibili.com") {
+    globalThis.BiliSpaceBatch = { mountVideoPods };
+    return;
   }
 
   function scheduleMount() {

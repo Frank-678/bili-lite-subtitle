@@ -84,8 +84,9 @@ async function handleMessage(message, sender) {
 
   if (normalizedMessage.type === "SAVE_BATCH_TEXT") {
     const source = sender?.tab?.url || "";
-    if (!source.startsWith("https://space.bilibili.com/")) {
-      throw new Api.BilibiliApiError("Batch export is only available on a Bilibili space page", {
+    if (!source.startsWith("https://space.bilibili.com/")
+        && !source.startsWith("https://www.bilibili.com/video/")) {
+      throw new Api.BilibiliApiError("Batch export is only available on Bilibili space or video pages", {
         code: "INVALID_BATCH_ORIGIN",
       });
     }
